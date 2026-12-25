@@ -60,20 +60,26 @@ class State(MessagesState):
 
 def make_agent(name: str, prompt: str):
     def agent(state: State) -> Command[Literal["triage", "billing", "tech", "__end__"]]:
+        hops = state.get("hops", 0)
+        rules = (f"\nYou are the '{name}' agent and are talking to the customer now. "
+                 "If the request is unclear, ask a question instead of handing off.")
+        if hops >= MAX_HOPS:
+            rules += " You cannot transfer again: set handoff_to to 'none' and answer yourself."
+
         reply = llm.with_structured_output(Reply).invoke([
-            SystemMessage(prompt),
+            SystemMessage(prompt + rules),
             *state["messages"],
         ])
         message = AIMessage(reply.message, name=name)
-        hops = state.get("hops", 0)
         target = reply.handoff_to
 
         if target not in ("none", name) and hops < MAX_HOPS:
-            # Handoff: save the message, make the other agent active, and go there now.
-            print(f"   ({name} → {target})")
+            # Handoff: make the other agent active and go there now. The transfer line
+            # is shown but not saved, so the next agent can't copy it.
+            print(f"   ({name} → {target}) {reply.message}")
             return Command(
                 goto=target,
-                update={"messages": [message], "active_agent": target, "hops": hops + 1},
+                update={"active_agent": target, "hops": hops + 1},
             )
 
         # Answer: this agent stays active for the customer's next message.
